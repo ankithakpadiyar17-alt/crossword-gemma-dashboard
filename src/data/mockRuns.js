@@ -1,0 +1,471 @@
+// MOCK DATA — illustrative only, NOT real benchmark results.
+// Shapes mirror the proposed REST contract so the mock API can be
+// swapped for the real backend field-for-field (see src/api/mockApi.js).
+
+export const MOCK_LABEL = 'Mock data — illustrative only, not real results'
+
+const stage = (o) => ({
+  interpretation: { expected: '', actual: '', summary: '' },
+  navigation: { filesVisited: [] },
+  context: { kept: [], dropped: [], tokenBudget: 8000, tokensUsed: 0 },
+  rootCause: { file: '', line: 0, evidence: '', description: '' },
+  verification: { notes: '' },
+  ...o,
+})
+
+export const mockRuns = [
+  {
+    run_id: 'run_001',
+    model: 'gemma-4-e4b-it-qat-w4a16-ct',
+    adapter: 'localizer_lora',
+    repository: 'fastapi',
+    task_id: 'task_001',
+    status: 'completed',
+    issue: 'Fix incorrect response validation',
+    localization: {
+      files: ['fastapi/routing.py'],
+      symbols: ['serialize_response'],
+      confidence: 0.91,
+    },
+    execution: { tool_calls: 12, duration_seconds: 184, tokens_used: 5200 },
+    patch: {
+      generated: true,
+      files_changed: 1,
+      lines_added: 8,
+      lines_removed: 3,
+      submitted: true,
+      diff: `--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -412,7 +412,7 @@ def serialize_response(
+     field: ModelField,
+     response_field: ModelField,
+     response: Any,
+-    include: Union[Set[str], None] = None,
++    include: Union[Set[str], Dict[str, Any], None] = None,
+     exclude: Union[Set[str], None] = None,
+     by_alias: bool = True,
+     exclude_unset: bool = False,
+@@ -428,6 +428,12 @@ def serialize_response(
+     if response is None:
+         return None
++    # Validate against the response model before serializing so
++    # invalid field values raise a 422 instead of leaking through.
++    if response_field and hasattr(response_field, "validate"):
++        response = response_field.validate(response)
++
+     if isinstance(response, dict):
+         return _serialize_dict(
+             response,
+             field=field,`,
+    },
+    tests: {
+      passed: 4,
+      failed: 0,
+      skipped: 0,
+      status: 'passed',
+      cases: [
+        { name: 'test_response_validation_valid', status: 'passed' },
+        { name: 'test_response_validation_invalid_422', status: 'passed' },
+        { name: 'test_serialize_response_include', status: 'passed' },
+        { name: 'test_serialize_response_exclude_unset', status: 'passed' },
+      ],
+    },
+    result: { resolution_status: 'pending_external_verification' },
+    stages: stage({
+      interpretation: {
+        expected: 'Invalid response values should be rejected with a 422 error.',
+        actual: 'Invalid values pass validation silently and are returned as 200.',
+        summary: 'Response validation is skipped for one code path in serialize_response.',
+      },
+      navigation: {
+        filesVisited: ['fastapi/routing.py', 'fastapi/encoders.py', 'tests/test_response_validation.py'],
+      },
+      context: {
+        kept: ['fastapi/routing.py: serialize_response', 'tests/test_response_validation.py'],
+        dropped: ['fastapi/openapi/', 'fastapi/middleware/', 'docs/'],
+        tokenBudget: 8000,
+        tokensUsed: 5200,
+      },
+      rootCause: {
+        file: 'fastapi/routing.py',
+        line: 428,
+        evidence: 'serialize_response returns the raw value without calling response_field.validate()',
+        description: 'The validation call was missing on the dict-response branch, so invalid data leaked through.',
+      },
+      verification: { notes: 'All 4 targeted tests pass; no regressions in the routing test file.' },
+    }),
+    timeline: [
+      { at: '00:00', event: 'Run started — issue loaded (task_001, fastapi)' },
+      { at: '00:18', event: 'Issue interpreted — expected 422, actual 200' },
+      { at: '00:47', event: 'Repository navigation — 3 files visited' },
+      { at: '01:12', event: 'Root cause localized — fastapi/routing.py:428 (confidence 0.91)' },
+      { at: '02:05', event: 'Patch generated — 1 file, +8 / -3 lines' },
+      { at: '03:04', event: 'Tests run — 4 passed, 0 failed' },
+    ],
+  },
+  {
+    run_id: 'run_002',
+    model: 'gemma-4-e4b-it-qat-w4a16-ct',
+    adapter: 'localizer_lora',
+    repository: 'fastapi',
+    task_id: 'task_002',
+    status: 'failed',
+    issue: 'Fix dependency override not applied in sub-applications',
+    localization: { files: ['fastapi/applications.py'], symbols: ['add_middleware'], confidence: 0.62 },
+    execution: { tool_calls: 21, duration_seconds: 312, tokens_used: 7800 },
+    patch: { generated: true, files_changed: 1, lines_added: 5, lines_removed: 2, submitted: false, diff: '' },
+    tests: {
+      passed: 2,
+      failed: 2,
+      skipped: 0,
+      status: 'failed',
+      cases: [
+        { name: 'test_override_sub_app', status: 'failed' },
+        { name: 'test_override_nested', status: 'failed' },
+        { name: 'test_override_root', status: 'passed' },
+        { name: 'test_override_cleanup', status: 'passed' },
+      ],
+    },
+    result: { resolution_status: 'not_resolved' },
+    stages: stage({
+      interpretation: {
+        expected: 'dependency_overrides should apply inside mounted sub-applications.',
+        actual: 'Overrides are ignored in sub-apps; the original dependency runs.',
+        summary: 'Override lookup stops at the sub-application boundary.',
+      },
+      navigation: { filesVisited: ['fastapi/applications.py', 'fastapi/dependencies/utils.py'] },
+      context: {
+        kept: ['fastapi/applications.py', 'fastapi/dependencies/utils.py'],
+        dropped: ['fastapi/openapi/', 'tests/test_tutorial/'],
+        tokenBudget: 8000,
+        tokensUsed: 7800,
+      },
+      rootCause: {
+        file: 'fastapi/applications.py',
+        line: 187,
+        evidence: 'Sub-app router is built without copying dependency_overrides from the parent.',
+        description: 'Suspected cause, but the patch did not fix the nested case — needs another attempt.',
+      },
+      verification: { notes: '2 of 4 tests still fail; patch was not submitted.' },
+    }),
+    timeline: [
+      { at: '00:00', event: 'Run started — issue loaded (task_002, fastapi)' },
+      { at: '00:25', event: 'Issue interpreted — override ignored in sub-apps' },
+      { at: '01:40', event: 'Root cause localized — fastapi/applications.py:187 (confidence 0.62)' },
+      { at: '03:30', event: 'Patch generated — 1 file, +5 / -2 lines' },
+      { at: '05:12', event: 'Tests run — 2 passed, 2 failed — patch not submitted' },
+    ],
+  },
+  {
+    run_id: 'run_003',
+    model: 'gemma-4-e2b-it-qat-w4a16-ct',
+    adapter: 'none',
+    repository: 'rich',
+    task_id: 'task_003',
+    status: 'completed',
+    issue: 'Fix table column width overflow on narrow terminals',
+    localization: { files: ['rich/table.py'], symbols: ['Table._calculate_widths'], confidence: 0.88 },
+    execution: { tool_calls: 9, duration_seconds: 142, tokens_used: 4100 },
+    patch: { generated: true, files_changed: 1, lines_added: 6, lines_removed: 4, submitted: true, diff: '' },
+    tests: {
+      passed: 5,
+      failed: 0,
+      skipped: 1,
+      status: 'passed',
+      cases: [
+        { name: 'test_table_narrow_width', status: 'passed' },
+        { name: 'test_table_min_width', status: 'passed' },
+        { name: 'test_table_wrap', status: 'passed' },
+        { name: 'test_table_no_wrap', status: 'passed' },
+        { name: 'test_table_ellipsis', status: 'passed' },
+        { name: 'test_table_legacy_render', status: 'skipped' },
+      ],
+    },
+    result: { resolution_status: 'pending_external_verification' },
+    stages: stage({
+      interpretation: {
+        expected: 'Columns should shrink to fit an 80-column terminal.',
+        actual: 'Table overflows the terminal width and wraps mid-word.',
+        summary: 'Minimum column width is not respected when total width exceeds the console.',
+      },
+      navigation: { filesVisited: ['rich/table.py', 'rich/console.py'] },
+      context: {
+        kept: ['rich/table.py: _calculate_widths'],
+        dropped: ['rich/markdown.py', 'rich/syntax.py'],
+        tokenBudget: 8000,
+        tokensUsed: 4100,
+      },
+      rootCause: {
+        file: 'rich/table.py',
+        line: 503,
+        evidence: '_calculate_widths ignores the console width cap when min widths sum past it.',
+        description: 'Width allocation never clamps to the available console width.',
+      },
+      verification: { notes: '5 passed, 1 skipped (legacy renderer, unrelated).' },
+    }),
+    timeline: [
+      { at: '00:00', event: 'Run started — issue loaded (task_003, rich)' },
+      { at: '00:15', event: 'Issue interpreted — overflow on narrow terminals' },
+      { at: '01:02', event: 'Root cause localized — rich/table.py:503 (confidence 0.88)' },
+      { at: '02:22', event: 'Tests run — 5 passed, 1 skipped' },
+    ],
+  },
+  {
+    run_id: 'run_004',
+    model: 'gemma-4-12b-it-qat-w4a16-ct',
+    adapter: 'patcher_lora',
+    repository: 'requests',
+    task_id: 'task_004',
+    status: 'in-progress',
+    issue: 'Fix redirect loop when Location header is relative',
+    localization: { files: ['requests/sessions.py'], symbols: ['Session.resolve_redirects'], confidence: 0.74 },
+    execution: { tool_calls: 7, duration_seconds: 96, tokens_used: 2900 },
+    patch: { generated: false, files_changed: 0, lines_added: 0, lines_removed: 0, submitted: false, diff: '' },
+    tests: {
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      status: 'not_run',
+      cases: [],
+    },
+    result: { resolution_status: 'in_progress' },
+    stages: stage({
+      interpretation: {
+        expected: 'Relative Location headers should resolve against the current URL.',
+        actual: 'The agent loops until the redirect limit is hit.',
+        summary: 'Redirect resolution treats a relative Location as absolute.',
+      },
+      navigation: { filesVisited: ['requests/sessions.py', 'requests/models.py'] },
+      context: {
+        kept: ['requests/sessions.py: resolve_redirects'],
+        dropped: ['requests/auth.py', 'requests/cookies.py'],
+        tokenBudget: 8000,
+        tokensUsed: 2900,
+      },
+      rootCause: {
+        file: 'requests/sessions.py',
+        line: 221,
+        evidence: 'resolve_redirects joins the Location header without urljoin against the request URL.',
+        description: 'Candidate cause found; patch not yet generated.',
+      },
+      verification: { notes: 'Verification pending — run still in progress.' },
+    }),
+    timeline: [
+      { at: '00:00', event: 'Run started — issue loaded (task_004, requests)' },
+      { at: '00:20', event: 'Issue interpreted — redirect loop on relative Location' },
+      { at: '01:36', event: 'Root cause localized — requests/sessions.py:221 (confidence 0.74)' },
+    ],
+  },
+  {
+    run_id: 'run_005',
+    model: 'gemma-4-e4b-it-qat-w4a16-ct',
+    adapter: 'patcher_lora',
+    repository: 'httpx',
+    task_id: 'task_005',
+    status: 'completed',
+    issue: 'Fix timeout not applied to streaming responses',
+    localization: { files: ['httpx/_client.py'], symbols: ['Client.stream'], confidence: 0.93 },
+    execution: { tool_calls: 11, duration_seconds: 167, tokens_used: 4800 },
+    patch: { generated: true, files_changed: 2, lines_added: 11, lines_removed: 5, submitted: true, diff: '' },
+    tests: {
+      passed: 6,
+      failed: 0,
+      skipped: 0,
+      status: 'passed',
+      cases: [
+        { name: 'test_stream_timeout', status: 'passed' },
+        { name: 'test_stream_timeout_read', status: 'passed' },
+        { name: 'test_stream_no_timeout', status: 'passed' },
+        { name: 'test_timeout_config', status: 'passed' },
+        { name: 'test_stream_close', status: 'passed' },
+        { name: 'test_stream_context', status: 'passed' },
+      ],
+    },
+    result: { resolution_status: 'pending_external_verification' },
+    stages: stage({
+      interpretation: {
+        expected: 'Streaming reads should respect the configured timeout.',
+        actual: 'Streams hang forever when the server stalls mid-body.',
+        summary: 'Timeout is applied to connect but not to streaming reads.',
+      },
+      navigation: { filesVisited: ['httpx/_client.py', 'httpx/_transports/default.py'] },
+      context: {
+        kept: ['httpx/_client.py: Client.stream', 'httpx/_transports/default.py'],
+        dropped: ['httpx/_auth.py', 'httpx/_urls.py'],
+        tokenBudget: 8000,
+        tokensUsed: 4800,
+      },
+      rootCause: {
+        file: 'httpx/_client.py',
+        line: 342,
+        evidence: 'Client.stream creates the response without passing the timeout to the transport.',
+        description: 'Timeout parameter is dropped on the streaming code path.',
+      },
+      verification: { notes: 'All 6 streaming timeout tests pass.' },
+    }),
+    timeline: [
+      { at: '00:00', event: 'Run started — issue loaded (task_005, httpx)' },
+      { at: '00:22', event: 'Issue interpreted — streams ignore timeout' },
+      { at: '01:15', event: 'Root cause localized — httpx/_client.py:342 (confidence 0.93)' },
+      { at: '02:47', event: 'Tests run — 6 passed, 0 failed' },
+    ],
+  },
+  {
+    run_id: 'run_006',
+    model: 'gemma-4-e2b-it-qat-w4a16-ct',
+    adapter: 'localizer_lora',
+    repository: 'django',
+    task_id: 'task_006',
+    status: 'completed',
+    issue: 'Fix timezone-aware datetime comparison in queryset filter',
+    localization: { files: ['django/db/models/sql/query.py'], symbols: ['Query.add_q'], confidence: 0.85 },
+    execution: { tool_calls: 14, duration_seconds: 203, tokens_used: 6100 },
+    patch: { generated: true, files_changed: 1, lines_added: 9, lines_removed: 6, submitted: true, diff: '' },
+    tests: {
+      passed: 3,
+      failed: 0,
+      skipped: 0,
+      status: 'passed',
+      cases: [
+        { name: 'test_timezone_filter_aware', status: 'passed' },
+        { name: 'test_timezone_filter_naive', status: 'passed' },
+        { name: 'test_timezone_filter_mixed', status: 'passed' },
+      ],
+    },
+    result: { resolution_status: 'pending_external_verification' },
+    stages: stage({
+      interpretation: {
+        expected: 'Filtering by an aware datetime should match aware stored values.',
+        actual: 'Aware and naive datetimes are compared directly and raise / mismatch.',
+        summary: 'The filter does not normalise timezone awareness before comparing.',
+      },
+      navigation: { filesVisited: ['django/db/models/sql/query.py', 'django/utils/timezone.py'] },
+      context: {
+        kept: ['django/db/models/sql/query.py: add_q', 'django/utils/timezone.py'],
+        dropped: ['django/contrib/', 'django/forms/'],
+        tokenBudget: 8000,
+        tokensUsed: 6100,
+      },
+      rootCause: {
+        file: 'django/db/models/sql/query.py',
+        line: 612,
+        evidence: 'add_q compares datetimes without is_aware() normalisation.',
+        description: 'Timezone normalisation is missing on the comparison branch.',
+      },
+      verification: { notes: '3 timezone filter tests pass.' },
+    }),
+    timeline: [
+      { at: '00:00', event: 'Run started — issue loaded (task_006, django)' },
+      { at: '00:19', event: 'Issue interpreted — aware/naive mismatch' },
+      { at: '01:30', event: 'Root cause localized — django/db/models/sql/query.py:612 (confidence 0.85)' },
+      { at: '03:23', event: 'Tests run — 3 passed, 0 failed' },
+    ],
+  },
+  {
+    run_id: 'run_007',
+    model: 'gemma-4-12b-it-qat-w4a16-ct',
+    adapter: 'none',
+    repository: 'fastapi',
+    task_id: 'task_007',
+    status: 'completed',
+    issue: 'Fix OpenAPI schema missing for nested response models',
+    localization: { files: ['fastapi/openapi/utils.py'], symbols: ['get_openapi_path'], confidence: 0.9 },
+    execution: { tool_calls: 10, duration_seconds: 158, tokens_used: 4600 },
+    patch: { generated: true, files_changed: 1, lines_added: 7, lines_removed: 2, submitted: true, diff: '' },
+    tests: {
+      passed: 4,
+      failed: 0,
+      skipped: 0,
+      status: 'passed',
+      cases: [
+        { name: 'test_openapi_nested_model', status: 'passed' },
+        { name: 'test_openapi_nested_list', status: 'passed' },
+        { name: 'test_openapi_refs', status: 'passed' },
+        { name: 'test_openapi_no_dup', status: 'passed' },
+      ],
+    },
+    result: { resolution_status: 'pending_external_verification' },
+    stages: stage({
+      interpretation: {
+        expected: 'Nested response models should appear in the OpenAPI components.',
+        actual: 'Nested models are missing from the generated schema.',
+        summary: 'Schema generation only registers top-level response models.',
+      },
+      navigation: { filesVisited: ['fastapi/openapi/utils.py', 'fastapi/utils.py'] },
+      context: {
+        kept: ['fastapi/openapi/utils.py: get_openapi_path'],
+        dropped: ['fastapi/templating.py', 'fastapi/staticfiles.py'],
+        tokenBudget: 8000,
+        tokensUsed: 4600,
+      },
+      rootCause: {
+        file: 'fastapi/openapi/utils.py',
+        line: 298,
+        evidence: 'get_openapi_path registers only the top-level model, not nested field models.',
+        description: 'Nested models are never walked during schema generation.',
+      },
+      verification: { notes: '4 OpenAPI schema tests pass.' },
+    }),
+    timeline: [
+      { at: '00:00', event: 'Run started — issue loaded (task_007, fastapi)' },
+      { at: '00:16', event: 'Issue interpreted — nested models missing from schema' },
+      { at: '01:05', event: 'Root cause localized — fastapi/openapi/utils.py:298 (confidence 0.90)' },
+      { at: '02:38', event: 'Tests run — 4 passed, 0 failed' },
+    ],
+  },
+  {
+    run_id: 'run_008',
+    model: 'gemma-4-e2b-it-qat-w4a16-ct',
+    adapter: 'patcher_lora',
+    repository: 'rich',
+    task_id: 'task_008',
+    status: 'failed',
+    issue: 'Fix progress bar flicker on fast updates',
+    localization: { files: ['rich/progress.py'], symbols: ['Progress.refresh'], confidence: 0.58 },
+    execution: { tool_calls: 18, duration_seconds: 289, tokens_used: 7200 },
+    patch: { generated: true, files_changed: 1, lines_added: 4, lines_removed: 1, submitted: false, diff: '' },
+    tests: {
+      passed: 1,
+      failed: 3,
+      skipped: 0,
+      status: 'failed',
+      cases: [
+        { name: 'test_progress_no_flicker', status: 'failed' },
+        { name: 'test_progress_fast_updates', status: 'failed' },
+        { name: 'test_progress_refresh_rate', status: 'failed' },
+        { name: 'test_progress_render_once', status: 'passed' },
+      ],
+    },
+    result: { resolution_status: 'not_resolved' },
+    stages: stage({
+      interpretation: {
+        expected: 'Rapid progress updates should render at most once per refresh interval.',
+        actual: 'Every update re-renders, causing visible flicker.',
+        summary: 'The refresh throttle is bypassed on fast updates.',
+      },
+      navigation: { filesVisited: ['rich/progress.py', 'rich/live.py'] },
+      context: {
+        kept: ['rich/progress.py: Progress.refresh'],
+        dropped: ['rich/console.py', 'rich/table.py'],
+        tokenBudget: 8000,
+        tokensUsed: 7200,
+      },
+      rootCause: {
+        file: 'rich/progress.py',
+        line: 411,
+        evidence: 'Progress.refresh calls render unconditionally, ignoring the throttle window.',
+        description: 'Low confidence (0.58) — the patch fixed only the single-render case.',
+      },
+      verification: { notes: '3 of 4 tests fail; patch was not submitted.' },
+    }),
+    timeline: [
+      { at: '00:00', event: 'Run started — issue loaded (task_008, rich)' },
+      { at: '00:28', event: 'Issue interpreted — flicker on fast updates' },
+      { at: '02:10', event: 'Root cause localized — rich/progress.py:411 (confidence 0.58)' },
+      { at: '04:49', event: 'Tests run — 1 passed, 3 failed — patch not submitted' },
+    ],
+  },
+]
+
+export const repositories = [...new Set(mockRuns.map((r) => r.repository))]
+export const models = [...new Set(mockRuns.map((r) => r.model))]
